@@ -67,7 +67,7 @@ function render() {
       <div class="col"><button class="btn" id="fNew">أرخبيل جديد</button><button class="btn" id="fHave">لدينا كود عائلة</button><button class="btn ghost" id="fClose">إغلاق</button></div>`;
   } else if (view === 'create' || view === 'join') {
     h = `<h1>${view === 'create' ? 'أرخبيل جديد' : 'الانضمام بكود'}</h1>
-      ${view === 'create' ? '<label class="field">كلمة سر الإنشاء<input id="fKey" type="password" autocomplete="off" spellcheck="false" dir="ltr"></label>' : ''}
+      ${view === 'create' ? '<label class="field">كلمة سر الإنشاء<input id="fKey" type="password" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" dir="ltr"></label>' : ''}
       ${view === 'join' ? '<label class="field">كود العائلة<input id="fCode" maxlength="9" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="XXXX-XXXX" dir="ltr"></label>' : ''}
       <label class="field">اسم الطفلة<input id="fName" maxlength="14" autocomplete="off" value="${esc(fam.name)}"></label>
       <p class="hint">يكفي الاسم الأول أو لقب.</p>
