@@ -16,6 +16,7 @@ import { initBoats, updateBoats, liveNews, remoteBoats } from './boats';
 import { visiting, visitNews, visitStateChanged, familyGone, initVisitors } from './visit';
 import { buildNews, buildersChanged } from './together';
 import { initVoice, voiceNews, voiceStateChanged, voiceConnected, voiceDebug } from './voice';
+import { initUpdates } from './update';
 import { dressHero, initHero, settleHero, updateHero, heroCell, setFinger, clearFinger } from './hero';
 
 // on a friend's island her stars do not count and nothing is saved (save.ts holds the lock)
@@ -51,6 +52,7 @@ connect();
 if (!restore()) loadWorld(defaultWorld());
 $('soundBtn').classList.toggle('off', state.muted);
 buildPalette(); checkGoals(true); applyNight(); initHero();
+initUpdates();   // after the garden is back, so an update never saves an empty one
 if (window.innerWidth >= 700) $('mission').classList.add('open');
 if (!state.seenIntro) $('intro').classList.add('open');
 

@@ -59,8 +59,8 @@ function remember(code: string, id: string, token: string, name: string, color: 
   fam.me = id; fam.name = name; fam.color = color;
 }
 // returns an error code, or '' when it worked
-export async function createFamily(name: string, color: number): Promise<string> {
-  const r = await post('/api/create', { name, color });
+export async function createFamily(name: string, color: number, key: string): Promise<string> {
+  const r = await post('/api/create', { name, color, key });
   if (r.err) return r.err;
   remember(r.code, r.id, r.token, name, color); fam.status = 'member'; connect(); return '';
 }

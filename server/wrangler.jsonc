@@ -6,9 +6,13 @@
   "compatibility_date": "2026-11-01",
   "durable_objects": {
     "bindings": [
-      { "name": "ARCH", "class_name": "Archipelago" },
+      { "name": "FAMILY", "class_name": "Family" },
       { "name": "LIMIT", "class_name": "Limiter" }
     ]
   },
-  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Archipelago", "Limiter"] }]
+  // v2 (6.12.2026): a fresh start. Every old archipelago and its code is gone; the children's gardens stay on their devices
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["Archipelago", "Limiter"] },
+    { "tag": "v2", "deleted_classes": ["Archipelago"], "new_sqlite_classes": ["Family"] }
+  ]
 }

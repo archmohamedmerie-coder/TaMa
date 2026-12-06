@@ -7,11 +7,13 @@ import { DurableObject } from 'cloudflare:workers';
    can see it while its owner is away. No accounts, no e-mail: a device is known by a random token. */
 
 export interface Env {
-  ARCH: DurableObjectNamespace<Archipelago>;
+  FAMILY: DurableObjectNamespace<Family>;
   LIMIT: DurableObjectNamespace<Limiter>;
   // optional: a Cloudflare TURN key, for voices that cannot reach each other directly (set with wrangler secret put)
   TURN_KEY_ID?: string;
   TURN_KEY_TOKEN?: string;
+  // the password a parent needs to create an archipelago (set with wrangler secret put CREATE_KEY); without it nobody can
+  CREATE_KEY?: string;
 }
 
 const MAX_ISLANDS = 4;
@@ -52,9 +54,11 @@ export default {
     if (url.pathname === '/api/create' && req.method === 'POST') {
       if (!(await limiter.hit(ip, 'create', 5))) return json({ err: 'slow' }, origin, 429);
       const b = await req.json<any>().catch(() => ({}));
+      if (!env.CREATE_KEY) return json({ err: 'nokey' }, origin, 503);
+      if (await hash(String(b.key ?? '')) !== await hash(env.CREATE_KEY)) return json({ err: 'key' }, origin, 403);
       const name = cleanName(b.name); if (!name) return json({ err: 'name' }, origin, 400);
       for (let i = 0; i < 5; i++) {
-        const code = newCode(), r = await env.ARCH.get(env.ARCH.idFromName(code)).create(code, name, cleanColor(b.color));
+        const code = newCode(), r = await env.FAMILY.get(env.FAMILY.idFromName(code)).create(code, name, cleanColor(b.color));
         if (r) return json({ code, ...r }, origin);
       }
       return json({ err: 'busy' }, origin, 503);
@@ -66,14 +70,14 @@ export default {
       const code = cleanCode(b.code), name = cleanName(b.name);
       if (code.length !== 8) return json({ err: 'nocode' }, origin, 404);
       if (!name) return json({ err: 'name' }, origin, 400);
-      const r = await env.ARCH.get(env.ARCH.idFromName(code)).join(name, cleanColor(b.color));
+      const r = await env.FAMILY.get(env.FAMILY.idFromName(code)).join(name, cleanColor(b.color));
       return json(r, origin, 'err' in r ? (r.err === 'nocode' ? 404 : 409) : 200);
     }
     if (url.pathname === '/api/ws') {
       if (req.headers.get('Upgrade') !== 'websocket') return new Response('expected websocket', { status: 426 });
       const code = cleanCode(url.searchParams.get('code'));
       if (code.length !== 8) return new Response('no', { status: 404 });
-      return env.ARCH.get(env.ARCH.idFromName(code)).fetch(req);
+      return env.FAMILY.get(env.FAMILY.idFromName(code)).fetch(req);
     }
     return new Response('not found', { status: 404 });
   },
@@ -93,7 +97,7 @@ export class Limiter extends DurableObject<Env> {
 interface Member { id: string; name: string; color: number; slot: number | null; status: 'pending' | 'member'; tok: string; at: number }
 interface Meta { code: string; admin: string; at: number }
 
-export class Archipelago extends DurableObject<Env> {
+export class Family extends DurableObject<Env> {
   private async meta() { return this.ctx.storage.get<Meta>('meta'); }
   private async members() { return (await this.ctx.storage.get<Record<string, Member>>('members')) || {}; }
 
