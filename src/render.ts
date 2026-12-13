@@ -5,15 +5,25 @@ import { state } from './save';
 
 export const reduceMotion = !!window.matchMedia && matchMedia('(prefers-reduced-motion:reduce)').matches;
 
+/* ---------- the light of day and of night ---------- */
+// sky and ground: the colours the hemisphere light gives from above and below; sun: the warm key light; fog: the haze at the horizon
+const DAY = { sky: 0xd8efff, ground: 0xa89a6e, hemi: 1.5, sun: 0xffe3b8, sunI: 3.0, fog: 0xbfe4fb, exposure: 1.0 };
+const NIGHT = { sky: 0x8fa0ff, ground: 0x30305a, hemi: .6, sun: 0xa9b8ff, sunI: .75, fog: 0x2c3170, exposure: 1.1 };
+
 /* ---------- renderer & scene ---------- */
 export const canvas = document.getElementById('c') as HTMLCanvasElement;
 export const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
 renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+// film-like colour: bright light rolls off softly instead of turning flat, and the shades keep their depth
+renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = DAY.exposure;
 export const scene = new THREE.Scene();
 export const camera = new THREE.PerspectiveCamera(42, 1, .2, 900);
-const hemi = new THREE.HemisphereLight(0xe6f6ff, 0x8fb86a, 1.7); scene.add(hemi);
-const sun = new THREE.DirectionalLight(0xfff1d0, 2.6);
+// a light haze far out to sea, so the water melts into the sky instead of ending at a hard edge
+const fog = new THREE.Fog(DAY.fog, 80, 300); scene.fog = fog;
+export function fitFog(dist: number) { fog.near = dist * 2.4 + 50; fog.far = dist * 6 + 260; }
+const hemi = new THREE.HemisphereLight(DAY.sky, DAY.ground, DAY.hemi); scene.add(hemi);
+const sun = new THREE.DirectionalLight(DAY.sun, DAY.sunI);
 sun.position.set(20, 26, 7); sun.castShadow = true;
 const touch = !!window.matchMedia && matchMedia('(pointer:coarse)').matches;
 sun.shadow.mapSize.set(touch ? 1024 : 2048, touch ? 1024 : 2048);
@@ -27,9 +37,20 @@ export const world = new THREE.Group(); world.position.set(-N / 2, 0, -N / 2); s
 let grassMat: THREE.Material | null = null;
 export function groundMeshes(): THREE.Object3D[] {
   if (!grassMat) {
-    const cv = document.createElement('canvas'); cv.width = cv.height = N; const cx = cv.getContext('2d')!;
-    for (let x = 0; x < N; x++) for (let z = 0; z < N; z++) { cx.fillStyle = (x + z) % 2 ? '#74c75c' : '#69bd53'; cx.fillRect(x, z, 1, 1); }
-    const tex = new THREE.CanvasTexture(cv); tex.magFilter = THREE.NearestFilter; tex.minFilter = THREE.NearestFilter; tex.colorSpace = THREE.SRGBColorSpace;
+    // each cell a slightly different green, the checks kept faint so the grid still shows, and tufts of lighter and darker blades
+    const P = 8, cv = document.createElement('canvas'); cv.width = cv.height = N * P; const cx = cv.getContext('2d')!;
+    let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let x = 0; x < N; x++) for (let z = 0; z < N; z++) {
+      const l = 44 + ((x + z) % 2) * 2.5 + rnd() * 3, h = 98 + rnd() * 10;
+      cx.fillStyle = `hsl(${h},46%,${l}%)`; cx.fillRect(x * P, z * P, P, P);
+    }
+    for (let i = 0; i < N * N * 5; i++) {
+      const lit = rnd() < .5;
+      cx.fillStyle = lit ? `hsla(${86 + rnd() * 14},55%,${54 + rnd() * 8}%,.55)` : `hsla(${110 + rnd() * 12},45%,${34 + rnd() * 6}%,.45)`;
+      cx.fillRect(Math.floor(rnd() * N * P), Math.floor(rnd() * N * P), 1, 1 + Math.floor(rnd() * 2));
+    }
+    const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = Math.min(4, renderer.capabilities.getMaxAnisotropy());
     grassMat = new THREE.MeshLambertMaterial({ map: tex });
   }
   const top = new THREE.Mesh(new THREE.PlaneGeometry(N, N), grassMat);
@@ -40,14 +61,41 @@ export function groundMeshes(): THREE.Object3D[] {
 }
 world.add(...groundMeshes());
 
-// clouds
-const clouds: THREE.Group[] = [];
+// clouds: soft puffs of round balls with a flat bottom, white on top and a little blue in their shade
+const clouds: THREE.Mesh[] = [];
+// a faint glow of their own keeps them white in the day light; at night it goes out
+const cloudMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0xffffff, emissiveIntensity: .55 });
 (function () {
-  const mat = new THREE.MeshLambertMaterial({ color: 0xffffff });
-  for (let i = 0; i < 5; i++) {
-    const g = new THREE.Group();
-    [[0, 0, 0, 4, 1.2, 2.4], [2, .3, .4, 3, 1.4, 2], [-2, .1, -.3, 2.6, 1, 1.8]].forEach(c => { const m = new THREE.Mesh(new THREE.BoxGeometry(c[3], c[4], c[5]), mat); m.position.set(c[0], c[1], c[2]); g.add(m); });
-    g.position.set(-40 + i * 20, 24 + ((i * 7) % 5), -26 + ((i * 13) % 9) * -2); scene.add(g); clouds.push(g);
+  const BASE = -.35, TOP = new THREE.Color(0xffffff), SHADE = new THREE.Color(0xc9d8ee);
+  // three cloud shapes, each a list of balls: x, y, z, radius
+  const SHAPES = [
+    [[0, .6, 0, 2.2], [2.2, .2, .3, 1.6], [-2.2, .1, -.2, 1.5], [1, .2, -1.2, 1.4], [-.8, .3, 1.1, 1.4], [3.6, -.2, 0, 1], [-3.5, -.2, .2, .9]],
+    [[0, .4, 0, 1.8], [1.8, .7, .2, 1.5], [-1.6, .1, 0, 1.3], [3.1, 0, -.2, 1], [.4, 0, 1.1, 1.2]],
+    [[0, .8, 0, 2], [-1.9, .4, .4, 1.5], [1.9, .3, -.3, 1.4], [-3.3, -.1, 0, 1], [3.2, -.1, .3, .9], [0, .1, -1.3, 1.3], [0, .1, 1.3, 1.3]],
+  ].map(balls => {
+    const pos: number[] = [], nor: number[] = [], col: number[] = [], c = new THREE.Color();
+    for (const [bx, by, bz, r] of balls) {
+      const g = new THREE.IcosahedronGeometry(r, 2), p = g.attributes.position, n = g.attributes.normal;
+      for (let i = 0; i < p.count; i++) {
+        let y = by + p.getY(i), ny = n.getY(i), nx = n.getX(i), nz = n.getZ(i);
+        if (y < BASE) { y = BASE; nx = nz = 0; ny = -1; }   // cut flat underneath
+        pos.push(bx + p.getX(i), y, bz + p.getZ(i)); nor.push(nx, ny, nz);
+        c.copy(SHADE).lerp(TOP, THREE.MathUtils.smoothstep(y, BASE, 1.6)); col.push(c.r, c.g, c.b);
+      }
+      g.dispose();
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    return geo;
+  });
+  // spread all round the sky, so there are clouds whichever way the camera turns
+  for (let i = 0; i < 11; i++) {
+    const m = new THREE.Mesh(SHAPES[i % 3], cloudMat), a = i * 2.4, d = 46 + ((i * 7) % 5) * 6, s = 1.5 + ((i * 5) % 4) * .35;
+    m.position.set(Math.cos(a) * d, 21 + ((i * 3) % 5) * 2.2, Math.sin(a) * d);
+    m.scale.set(s, s * .8, s); m.rotation.y = a * 1.7;
+    scene.add(m); clouds.push(m);
   }
 })();
 
@@ -55,6 +103,61 @@ const clouds: THREE.Group[] = [];
 export const baseMat = new THREE.MeshLambertMaterial({ vertexColors: true });
 const glowMat = new THREE.MeshLambertMaterial({ vertexColors: true, emissive: 0xffb648, emissiveIntensity: 0 });
 const glassMat = new THREE.MeshLambertMaterial({ vertexColors: true, transparent: true, opacity: .4, depthWrite: false, emissive: 0xffd98a, emissiveIntensity: 0 });
+/* ---------- soft shade where cubes meet ---------- */
+// A cube darkens a little in the corners where it meets other cubes or the ground, as in real light.
+// Which of the 26 cells around a cube are filled is worked out on the CPU only when a cube or wall
+// comes or goes, packed into three numbers (one per layer of 9 cells); the graphics card does the shading.
+const AO_STEP = .13;   // how much darker a corner grows for each neighbour that crowds it (at most 3)
+const aoMat = new THREE.MeshLambertMaterial({ vertexColors: true });
+aoMat.onBeforeCompile = s => {
+  s.vertexShader = s.vertexShader.replace('#include <common>', `#include <common>
+attribute vec3 aoBits;
+float aoOcc(vec3 d) {
+  float layer = d.y < -.5 ? aoBits.x : d.y > .5 ? aoBits.z : aoBits.y;
+  return mod(floor(layer / exp2(d.x + 1. + (d.z + 1.) * 3.)), 2.);
+}
+float aoCorner(vec3 n, vec3 u, vec3 v) {
+  float a = aoOcc(n + u), b = aoOcc(n + v), c = aoOcc(n + u + v);
+  return 1. - (a * b > .5 ? 3. : a + b + c) * ${AO_STEP.toFixed(3)};
+}`).replace('#include <color_vertex>', `#include <color_vertex>
+  {
+    mat3 r = mat3(instanceMatrix); float sc = max(length(r[0]), 1e-4);
+    vec3 wn = r * normal, an = abs(wn), wp = r * position / sc, n, u, v; float pu, pv;
+    if (an.y >= an.x && an.y >= an.z) { n = vec3(0., sign(wn.y), 0.); u = vec3(1., 0., 0.); v = vec3(0., 0., 1.); pu = wp.x; pv = wp.z; }
+    else if (an.x >= an.z) { n = vec3(sign(wn.x), 0., 0.); u = vec3(0., 1., 0.); v = vec3(0., 0., 1.); pu = wp.y; pv = wp.z; }
+    else { n = vec3(0., 0., sign(wn.z)); u = vec3(1., 0., 0.); v = vec3(0., 1., 0.); pu = wp.x; pv = wp.y; }
+    float fu = clamp(pu + .5, 0., 1.), fv = clamp(pv + .5, 0., 1.);
+    vColor.xyz *= mix(mix(aoCorner(n, -u, -v), aoCorner(n, u, -v), fu), mix(aoCorner(n, -u, v), aoCorner(n, u, v), fu), fv);
+  }`);
+};
+// the ground counts as filled, so every cube standing on it gets a soft line at its foot
+const occupied = (x: number, y: number, z: number) => {
+  if (y < 0) return true;
+  const v = inB(x, y, z) ? voxels.get(K(x, y, z)) : undefined;
+  return !!v && isBlock(v.t);
+};
+const AO = new Map<number, number[]>();   // cell -> its three packed layers; emptied when a cube or wall changes
+function aoOf(k: number): number[] {
+  let a = AO.get(k); if (a) return a;
+  const [x, y, z] = unK(k); a = [0, 0, 0];
+  for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++)
+    if ((dx || dy || dz) && occupied(x + dx, y + dy, z + dz)) a[dy + 1] += 1 << (dx + 1 + (dz + 1) * 3);
+  AO.set(k, a); return a;
+}
+// the same shade worked out on the CPU, for a friend's island that is merged into plain meshes:
+// cell (x, y, z), normal n and a point p measured from the middle of the cell
+function aoShade(has: (x: number, y: number, z: number) => boolean, x: number, y: number, z: number, n: number[], p: number[]): number {
+  const an = n.map(Math.abs), a = an[1] >= an[0] && an[1] >= an[2] ? 1 : an[0] >= an[2] ? 0 : 2;
+  const [iu, iv] = a === 1 ? [0, 2] : a === 0 ? [1, 2] : [0, 1], sn = Math.sign(n[a]);
+  const cell = (su: number, sv: number) => { const d = [0, 0, 0]; d[a] = sn; d[iu] = su; d[iv] = sv; return has(x + d[0], y + d[1], z + d[2]); };
+  const at = (su: number, sv: number) => {
+    const b1 = cell(su, 0), b2 = cell(0, sv), c = cell(su, sv);
+    return 1 - (b1 && b2 ? 3 : +b1 + +b2 + +c) * AO_STEP;
+  };
+  const fu = Math.min(1, Math.max(0, p[iu] + .5)), fv = Math.min(1, Math.max(0, p[iv] + .5));
+  const lerp = (q: number, r: number, f: number) => q + (r - q) * f;
+  return lerp(lerp(at(-1, -1), at(1, -1), fu), lerp(at(-1, 1), at(1, 1), fu), fv);
+}
 export const GEO: Record<string, THREE.BufferGeometry> = {};
 const MESH: Record<string, THREE.InstancedMesh> = {};
 Object.keys(TYPES).forEach(t => GEO[t] = TYPES[t].geo());
@@ -101,6 +204,9 @@ function byType(t: string): number[] {
 // redraw every kind of piece that changed
 export function flushDirty(dirty: Set<string>) {
   const now = performance.now();
+  // a cube or wall that came or went changes the shade on every cube around it
+  let blocks = false; dirty.forEach(t => { if (TYPES[t] && isBlock(t)) blocks = true; });
+  if (blocks) { AO.clear(); for (const t in TYPES) if (TYPES[t].cat === 'cube') dirty.add(t); }
   // pieces still growing in are redrawn each frame until they reach full size
   pops.forEach((t0, k) => { const v = voxels.get(k); if (!v || now - t0 > POP_MS) pops.delete(k); if (v) dirty.add(v.t); });
   if (!dirty.size) return;
@@ -140,11 +246,15 @@ function sized(q: { x: number; y: number; z: number }, t: string, s: number, a: 
 }
 function fill(key: string, geo: THREE.BufferGeometry, t: string, list: number[], painted: boolean, mat?: THREE.Material, floor?: boolean, fixed?: boolean) {
   let m = MESH[key];
+  const ao = TYPES[t].cat === 'cube' && !mat && !floor && !TYPES[t].glow;
   if (!m || m.userData.cap < list.length) {
-    if (m) { world.remove(m); m.dispose(); }
+    if (m) { world.remove(m); m.dispose(); if (m.userData.ao) m.geometry.dispose(); }
     const cap = Math.max(64, Math.pow(2, Math.ceil(Math.log2(list.length + 1))));
-    m = new THREE.InstancedMesh(geo, mat || (TYPES[t].glow ? glowMat : baseMat), cap);
-    m.userData.cap = cap; m.frustumCulled = false; m.castShadow = !TYPES[t].flat && mat !== glassMat; m.receiveShadow = true;
+    // a shaded cube mesh keeps its own copy of the shape, to carry the shade of each cube
+    const g = ao ? geo.clone() : geo;
+    if (ao) g.setAttribute('aoBits', new THREE.InstancedBufferAttribute(new Float32Array(cap * 3), 3));
+    m = new THREE.InstancedMesh(g, ao ? aoMat : mat || (TYPES[t].glow ? glowMat : baseMat), cap);
+    m.userData.cap = cap; m.userData.ao = ao; m.frustumCulled = false; m.castShadow = !TYPES[t].flat && mat !== glassMat; m.receiveShadow = true;
     world.add(m); MESH[key] = m;
   }
   list.forEach((k, i) => {
@@ -158,7 +268,9 @@ function fill(key: string, geo: THREE.BufferGeometry, t: string, list: number[],
     m.setMatrixAt(i, dummy.matrix);
     const j = isBlock(t) ? .95 + ((c[0] * 7 + c[1] * 13 + c[2] * 29) % 10) / 100 : 1;
     m.setColorAt(i, painted || (fixed && v.c != null) ? tint.setHex(v.c!).multiplyScalar(j) : tint.setRGB(j, j, j));
+    if (ao) (m.geometry.attributes.aoBits as THREE.BufferAttribute).set(aoOf(k), i * 3);
   });
+  if (ao) m.geometry.attributes.aoBits.needsUpdate = true;
   m.visible = !(view.hideRoofs && !!TYPES[t].roof);
   m.userData.keys = list;
   m.count = list.length; m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true;
@@ -252,9 +364,12 @@ export function updateLife() {
 }
 export function applyNight() {
   document.body.classList.toggle('night', state.night);
-  hemi.intensity = state.night ? .55 : 1.7; hemi.color.set(state.night ? 0x8fa0ff : 0xe6f6ff);
-  sun.intensity = state.night ? .7 : 2.6; sun.color.set(state.night ? 0xa9b8ff : 0xfff1d0);
+  const L = state.night ? NIGHT : DAY;
+  hemi.intensity = L.hemi; hemi.color.set(L.sky); hemi.groundColor.set(L.ground);
+  sun.intensity = L.sunI; sun.color.set(L.sun);
+  fog.color.set(L.fog); renderer.toneMappingExposure = L.exposure;
   glowMat.emissiveIntensity = state.night ? .9 : 0;
+  cloudMat.emissiveIntensity = state.night ? 0 : .55;
   // windows glow warm at night
   glassMat.emissiveIntensity = state.night ? .85 : 0; glassMat.opacity = state.night ? .75 : .4;
   updateLife();
@@ -280,7 +395,7 @@ function animals(now: number) {
 }
 export function animate(dt: number, now: number) {
   animals(now);
-  clouds.forEach(c => { c.position.x += dt * .6; if (c.position.x > 60) c.position.x = -60; });
+  clouds.forEach(c => { c.position.x += dt * .6; if (c.position.x > 80) c.position.x = -80; });
   flies.forEach(f => {
     const u = f.userData, to = u.target.clone().sub(f.position), d = to.length();
     if (d < .25) newTarget(f); else { to.multiplyScalar(Math.min(1, dt * 1.3 / d)); f.position.add(to); f.rotation.y = Math.atan2(-to.z, to.x); }
@@ -371,14 +486,20 @@ type SavedEntry = [number, number, number, string, number, (number | null)?, num
 export function staticIsland(entries: SavedEntry[], floors: [number, number, number, string][]): THREE.Group {
   const out = new THREE.Group();
   const groups = new Map<THREE.Material, THREE.BufferGeometry[]>();
-  const add = (mat: THREE.Material, g: THREE.BufferGeometry, m: THREE.Matrix4, color: THREE.Color | null, j: number) => {
+  // shade: the cell of a cube, whose corners darken where it meets other cubes
+  const add = (mat: THREE.Material, g: THREE.BufferGeometry, m: THREE.Matrix4, color: THREE.Color | null, j: number, shade?: number[]) => {
     const q = g.clone(); q.applyMatrix4(m);
-    const c = q.attributes.color as THREE.BufferAttribute;
-    if (c) for (let i = 0; i < c.count; i++) c.setXYZ(i, c.getX(i) * (color ? color.r : 1) * j, c.getY(i) * (color ? color.g : 1) * j, c.getZ(i) * (color ? color.b : 1) * j);
+    const c = q.attributes.color as THREE.BufferAttribute, P = q.attributes.position, Nr = q.attributes.normal;
+    if (c) for (let i = 0; i < c.count; i++) {
+      const s = shade ? aoShade(solidAt, shade[0], shade[1], shade[2], [Nr.getX(i), Nr.getY(i), Nr.getZ(i)],
+        [P.getX(i) - shade[0] - .5, P.getY(i) - shade[1] - .5, P.getZ(i) - shade[2] - .5]) * j : j;
+      c.setXYZ(i, c.getX(i) * (color ? color.r : 1) * s, c.getY(i) * (color ? color.g : 1) * s, c.getZ(i) * (color ? color.b : 1) * s);
+    }
     const l = groups.get(mat); if (l) l.push(q); else groups.set(mat, [q]);
   };
   // fences join their neighbours, as in the garden itself
   const at = new Map<string, string>(); entries.forEach(e => { if (TYPES[e[3]]) at.set(e[0] + ',' + e[1] + ',' + e[2], e[3]); });
+  const solidAt = (x: number, y: number, z: number) => { if (y < 0) return true; const t = at.get(x + ',' + y + ',' + z); return !!t && isBlock(t); };
   const joins = (x: number, y: number, z: number) => { const t = at.get(x + ',' + y + ',' + z); return !!t && (t === 'fence' || t === 'gate' || isBlock(t)); };
   const m = new THREE.Matrix4(), col = new THREE.Color();
   for (const e of entries) {
@@ -393,12 +514,12 @@ export function staticIsland(entries: SavedEntry[], floors: [number, number, num
     const a = fixed ? 0 : (r || 0) * Math.PI / 4;
     sized({ x: x + .5 + (o ? o[0] : 0), y, z: z + .5 + (o ? o[1] : 0) }, t, s, a);
     dummy.rotation.set(0, a, 0); dummy.scale.setScalar(s); dummy.updateMatrix(); m.copy(dummy.matrix);
-    const mat = T.glow ? glowMat : baseMat;
+    const mat = T.glow ? glowMat : baseMat, shade = T.cat === 'cube' && !T.glow ? [x, y, z] : undefined;
     if (c != null && !fixed) {
       const sp = SPLIT[t] || (SPLIT[t] = splitPaint(t));
-      add(mat, sp.paint, m, col.setHex(c), j);
-      if (sp.keep) add(mat, sp.keep, m, null, 1);
-    } else add(mat, geo, m, fixed && c != null ? col.setHex(c) : null, j);
+      add(mat, sp.paint, m, col.setHex(c), j, shade);
+      if (sp.keep) add(mat, sp.keep, m, null, 1, shade);
+    } else add(mat, geo, m, fixed && c != null ? col.setHex(c) : null, j, shade);
     if (T.glass) add(glassMat, xgeo(t + '#g', T.glass), m, null, 1);
     T.leaves?.forEach((l, i) => add(l.glass ? glassMat : baseMat, xgeo(t + '#l' + i, l.geo), m, null, 1));
   }

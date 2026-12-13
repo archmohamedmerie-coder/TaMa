@@ -64,13 +64,34 @@ const cube = (color: number) => M([b(1, 1, 1, color, 0, 0, 0)]);
 const STEM = 0x3c9a45, LEAF = 0x57b85a;
 const WALL = 0xf6f2ea, GLASS = 0x8fd3f4, ROOF = 0xc8553d, ROOF2 = 0xb5482f, DARK = 0x2b2140, STEPS = [0, 1, 2, 3];
 const WOOD = 0xb07a45, WOOD2 = 0x8a5a33, BOOKS = [0xe5383b, 0xffd24a, 0x4fb35a, 0x3a66d6, 0x9b6fd6];
+/* round parts for plants: trees, bushes and flowers are soft, while everything built stays in cubes */
+// a ball, or a squashed one, with its middle yc above the cell floor; detail 0 is a faceted gem, 1 and 2 are rounder
+const blob = (rx: number, ry: number, rz: number, color: number, x: number, yc: number, z: number, detail = 1, rot?: V3) => {
+  const g = new THREE.IcosahedronGeometry(1, detail); g.scale(rx, ry, rz);
+  return P(g, color, [x, -0.5 + yc, z], rot);
+};
+// a round post standing on yb, narrower at the top
+const rod = (rt: number, rb: number, h: number, color: number, x: number, yb: number, z: number, seg = 6) =>
+  P(new THREE.CylinderGeometry(rt, rb, h, seg), color, [x, -0.5 + yb + h / 2, z]);
 const stem = (x: number, z: number, h: number, t?: number): Geo[] =>
-  [b(t || .06, h, t || .06, STEM, x, 0, z), b(.16, .04, .09, LEAF, x + .09, h * .4, z)];
+  [rod((t || .045) * .7, t || .045, h, STEM, x, 0, z), blob(.08, .016, .04, LEAF, x + .07, h * .4, z, 0, [0, 0, .35])];
 const SPOTS = [[-.22, -.16, .34], [.2, -.04, .46], [-.03, .22, .28]];
 const grow = (g: Geo) => { g.translate(0, .5, 0); g.scale(1.25, 1.35, 1.25); g.translate(0, -.5, 0); g.computeBoundingBox(); g.computeBoundingSphere(); return g; };
 const cluster = (fn: (x: number, z: number, h: number) => Geo[]) => grow(M(SPOTS.flatMap(s => fn(s[0], s[1], s[2]))));
-const petals4 = (x: number, z: number, y: number, color: number, r: number, s: number): Geo[] =>
-  [b(s, .05, s, color, x + r, y, z), b(s, .05, s, color, x - r, y, z), b(s, .05, s, color, x, y, z + r), b(s, .05, s, color, x, y, z - r)];
+// n flat petals in a ring of radius r around a flower's middle, their tips lifted a little
+const petals = (x: number, z: number, y: number, color: number, n: number, r: number, len: number, wid: number, colors?: number[]): Geo[] =>
+  Array.from({ length: n }, (_, i) => {
+    const a = i / n * Math.PI * 2;
+    return blob(len / 2, .02, wid / 2, colors ? colors[i % colors.length] : color, x + Math.cos(a) * r, y, z - Math.sin(a) * r, 0, [0, a, .3]);
+  });
+// a crown of leaves: balls heaped round a big one, darker below and lighter on top
+const crown = (dark: number, mid: number, light: number): Geo[] => [
+  blob(.5, .46, .5, mid, 0, 1.28, 0, 2),
+  ...[[.32, .14], [-.3, -.1], [.06, .34], [-.08, -.33], [.26, -.24], [-.22, .26]].map(([x, z], i) =>
+    blob(.33, .31, .33, i % 2 ? dark : mid, x, 1.06 + (i % 3) * .05, z, 2)),
+  blob(.32, .3, .32, light, .1, 1.62, -.04, 2), blob(.22, .2, .22, light, -.2, 1.5, .2, 2),
+];
+const trunk = (): Geo[] => [rod(.07, .12, 1.05, 0x8a5a33, 0, 0, 0, 8)];
 
 /* ---------- openings: wall blocks with a hole through them ---------- */
 const WHITE = 0xffffff, DOORWOOD = 0x8a5a33, DOORWOOD2 = 0xa9683a;
@@ -148,21 +169,21 @@ export const TYPES: Record<string, PieceType> = {
   barn: { name: 'خشب أحمر', cat: 'cube', color: 0xb5382f, geo: () => M([b(1, 1, 1, 0xb5382f, 0, 0, 0), b(.02, 1, 1.004, 0x8f2a23, .25, 0, 0), b(.02, 1, 1.004, 0x8f2a23, -.25, 0, 0), b(1.004, 1, .02, 0x8f2a23, 0, 0, .25), b(1.004, 1, .02, 0x8f2a23, 0, 0, -.25)]) },
   water: { name: 'ماء', cat: 'cube', color: 0x4fb7ee, geo: () => cube(0x4fb7ee) },
 
-  rose: { name: 'وردة', cat: 'flower', geo: () => cluster((x, z, h) => stem(x, z, h).concat([b(.2, .14, .2, 0xe02d43, x, h, z), b(.12, .09, .12, 0xb81d35, x, h + .14, z)])) },
-  tulip: { name: 'توليب', cat: 'flower', geo: () => cluster((x, z, h) => stem(x, z, h).concat([b(.16, .2, .16, 0xffcf2e, x, h, z), b(.08, .06, .08, 0xff9a2e, x, h + .2, z)])) },
-  daisy: { name: 'أقحوان', cat: 'flower', geo: () => cluster((x, z, h) => stem(x, z, h).concat([b(.1, .08, .1, 0xffc531, x, h, z)], petals4(x, z, h, 0xffffff, .11, .11))) },
-  violet: { name: 'بنفسج', cat: 'flower', geo: () => cluster((x, z, h) => stem(x, z, h * .7).concat([b(.08, .08, .08, 0xffe066, x, h * .7, z)], petals4(x, z, h * .7, 0x7a48d8, .1, .12))) },
-  carnation: { name: 'قرنفل', cat: 'flower', geo: () => cluster((x, z, h) => stem(x, z, h).concat([b(.2, .1, .2, 0xff7fb0, x, h, z), b(.26, .05, .26, 0xff4f93, x, h + .03, z), b(.1, .08, .1, 0xffd6e6, x, h + .1, z)])) },
-  sunflower: { name: 'عبّاد الشمس', cat: 'flower', geo: () => M(stem(0, 0, .8, .08).concat([b(.2, .05, .1, LEAF, -.12, .5, 0), b(.24, .09, .24, 0x6b4423, 0, .8, 0)],
-    [[.2, 0], [-.2, 0], [0, .2], [0, -.2]].map(p => b(.18, .06, .18, 0xffc81e, p[0], .8, p[1])),
-    [[.16, .16], [-.16, .16], [.16, -.16], [-.16, -.16]].map(p => b(.13, .06, .13, 0xffdd55, p[0], .8, p[1])))) },
+  rose: { name: 'وردة', cat: 'flower', geo: () => cluster((x, z, h) => stem(x, z, h).concat([blob(.11, .09, .11, 0xe02d43, x, h + .07, z), blob(.065, .06, .065, 0xb81d35, x, h + .14, z)], petals(x, z, h + .05, 0xe02d43, 5, .07, .1, .07))) },
+  tulip: { name: 'توليب', cat: 'flower', geo: () => cluster((x, z, h) => stem(x, z, h).concat([blob(.085, .12, .085, 0xffcf2e, x, h + .1, z), blob(.04, .04, .04, 0xff9a2e, x, h + .21, z)])) },
+  daisy: { name: 'أقحوان', cat: 'flower', geo: () => cluster((x, z, h) => stem(x, z, h).concat([blob(.05, .035, .05, 0xffc531, x, h + .02, z)], petals(x, z, h, 0xffffff, 8, .085, .1, .045))) },
+  violet: { name: 'بنفسج', cat: 'flower', geo: () => cluster((x, z, h) => stem(x, z, h * .7).concat([blob(.035, .03, .035, 0xffe066, x, h * .7 + .02, z)], petals(x, z, h * .7, 0x7a48d8, 5, .07, .11, .08))) },
+  carnation: { name: 'قرنفل', cat: 'flower', geo: () => cluster((x, z, h) => stem(x, z, h).concat([blob(.1, .07, .1, 0xff7fb0, x, h + .05, z), blob(.05, .04, .05, 0xffd6e6, x, h + .11, z)], petals(x, z, h + .03, 0xff4f93, 7, .09, .09, .06))) },
+  sunflower: { name: 'عبّاد الشمس', cat: 'flower', geo: () => M(stem(0, 0, .8, .06).concat([blob(.12, .025, .06, LEAF, -.1, .5, 0, 0, [0, 0, -.35]), blob(.12, .04, .12, 0x6b4423, 0, .83, 0)],
+    petals(0, 0, .82, 0xffc81e, 12, .19, .16, .08, [0xffc81e, 0xffdd55]))) },
 
   bench: { name: 'مقعد', cat: 'decor', geo: () => M([b(.92, .07, .36, 0xc98a4b, 0, .26, .02), b(.92, .3, .06, 0xc98a4b, 0, .36, -.17),
     b(.07, .26, .07, 0x6e4a2a, -.38, 0, .14), b(.07, .26, .07, 0x6e4a2a, .38, 0, .14), b(.07, .4, .07, 0x6e4a2a, -.38, 0, -.17), b(.07, .4, .07, 0x6e4a2a, .38, 0, -.17),
     b(.07, .05, .36, 0x6e4a2a, -.42, .42, .02), b(.07, .05, .36, 0x6e4a2a, .42, .42, .02)]) },
-  tree: { name: 'شجرة', cat: 'decor', geo: () => M([b(.22, .9, .22, 0x8a5a33, 0, 0, 0), b(1.1, .5, 1.1, 0x3f9b4b, 0, .8, 0), b(.8, .42, .8, 0x4fb35a, 0, 1.3, 0), b(.45, .3, .45, 0x66c56c, 0, 1.72, 0)]) },
-  blossom: { name: 'شجرة مزهرة', cat: 'decor', geo: () => M([b(.22, .9, .22, 0x8a5a33, 0, 0, 0), b(1.1, .5, 1.1, 0xf48fb8, 0, .8, 0), b(.8, .42, .8, 0xf9a9c9, 0, 1.3, 0), b(.45, .3, .45, 0xfcc6dc, 0, 1.72, 0)]) },
-  bush: { name: 'شجيرة', cat: 'decor', geo: () => M([b(.84, .4, .84, 0x3f9b4b, 0, 0, 0), b(.54, .24, .54, 0x55b65e, 0, .4, 0), b(.1, .1, .1, 0xff7fb0, .3, .4, .3), b(.1, .1, .1, 0xff7fb0, -.32, .4, -.2)]) },
+  tree: { name: 'شجرة', cat: 'decor', geo: () => M([...trunk(), ...crown(0x3f9b4b, 0x4fb35a, 0x66c56c)]) },
+  blossom: { name: 'شجرة مزهرة', cat: 'decor', geo: () => M([...trunk(), ...crown(0xf48fb8, 0xf9a9c9, 0xfcc6dc)]) },
+  bush: { name: 'شجيرة', cat: 'decor', geo: () => M([blob(.38, .3, .38, 0x3f9b4b, 0, .22, 0, 2), blob(.26, .22, .26, 0x3f9b4b, .24, .17, .14, 2), blob(.27, .22, .27, 0x3f9b4b, -.24, .17, -.1, 2),
+    blob(.26, .22, .26, 0x55b65e, .02, .42, -.02, 2), blob(.06, .05, .06, 0xff7fb0, .3, .38, .26, 1), blob(.06, .05, .06, 0xff7fb0, -.33, .34, -.2, 1), blob(.05, .05, .05, 0xff7fb0, -.05, .62, .12, 1)]) },
   fence: { name: 'سياج', cat: 'decor', geo: () => M([b(1, .07, .05, 0xffffff, 0, .16, 0), b(1, .07, .05, 0xffffff, 0, .4, 0)].concat([-.4, -.2, 0, .2, .4].map(x => b(.1, .56, .07, 0xfbf7ef, x, 0, 0)))) },
   tile: { name: 'بلاطة', cat: 'decor', flat: true, geo: () => M([b(.98, .06, .98, 0xd9c7a3, 0, 0, 0), b(.8, .075, .8, 0xe8d9b8, 0, 0, 0)]) },
   fountain: { name: 'نافورة', cat: 'decor', stars: 1, geo: () => M([cyl(.48, .5, .24, 0xb9b9c6, 0), cyl(.4, .4, .03, 0x55bdf2, .24), cyl(.07, .1, .5, 0xc9c9d4, .24), cyl(.26, .12, .1, 0xb9b9c6, .7), cyl(.21, .21, .03, 0x55bdf2, .8), b(.08, .14, .08, 0x9adbfa, 0, .83, 0)]) },

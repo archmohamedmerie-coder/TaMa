@@ -20,7 +20,7 @@ const snaps = new Map<string, any>();      // the latest copy of each friend's i
 export function nameSprite(): THREE.Sprite {
   const cv = document.createElement('canvas'); cv.width = 512; cv.height = 128;
   const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
-  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true }));
+  const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, toneMapped: false, fog: false }));
   s.scale.set(6.4, 1.6, 1); s.position.set(N / 2 - 1.6, 5.8, N + 1.2); s.renderOrder = 5; s.userData.cv = cv;
   return s;
 }

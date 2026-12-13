@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { world, reduceMotion, baseMat } from './render';
-import { boat, boatGeo, wave, WATER, DOCK } from './sea';
+import { boat, boatGeo, keepDry, wave, WATER, DOCK } from './sea';
 import { isSailing, girlModel, GIRL_LIFT, heroFeet, dressGirl } from './hero';
 import { tool } from './input';
 import { fam, sendLive, COLORS } from './net';
@@ -26,7 +26,7 @@ function remoteFor(id: string): Remote | null {
   const m = fam.members.find(x => x.id === id); if (!m) return null;
   let r = remotes.get(id);
   if (!r) {
-    const boatG = new THREE.Group(), hull = new THREE.Mesh(boatGeo(COLORS[m.color] ?? COLORS[0]), baseMat); hull.castShadow = true;
+    const boatG = new THREE.Group(), hull = keepDry(new THREE.Mesh(boatGeo(COLORS[m.color] ?? COLORS[0]), baseMat)); hull.castShadow = true;
     const rider = girlModel(); rider.position.set(0, -.12 + GIRL_LIFT, 1.02);
     boatG.add(hull, rider); boatG.visible = false;
     const walker = girlModel(); walker.visible = false;

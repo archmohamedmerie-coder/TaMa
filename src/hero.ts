@@ -24,13 +24,52 @@ function limb(parts: THREE.BufferGeometry[], pivotY: number) {
   return m;
 }
 const hero = new THREE.Group();
+type V3 = [number, number, number];
+const WHITE = 0xfff6ee, CHEEK = 0xf59a9a, MOUTH = 0xc9584c, TIE = 0xffc22e;
+// a rounded part with its middle at (x, yb, z) above the cell floor, squashed by sc and turned by rot
+function part(geo: THREE.BufferGeometry, color: number, x: number, yb: number, z: number, sc: V3 = [1, 1, 1], rot: V3 = [0, 0, 0]) {
+  const g = geo.toNonIndexed(); geo.dispose();
+  g.applyMatrix4(new THREE.Matrix4().compose(new THREE.Vector3(x, -.5 + yb, z),
+    new THREE.Quaternion().setFromEuler(new THREE.Euler(rot[0], rot[1], rot[2])), new THREE.Vector3(sc[0], sc[1], sc[2])));
+  const n = g.attributes.position.count, c = new Float32Array(n * 3), col = new THREE.Color(color);
+  for (let i = 0; i < n; i++) { c[i * 3] = col.r; c[i * 3 + 1] = col.g; c[i * 3 + 2] = col.b; }
+  g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+  return g;
+}
+const ball = (r: number, color: number, x: number, yb: number, z: number, sc?: V3, seg = 10) => part(new THREE.SphereGeometry(r, seg + 4, seg), color, x, yb, z, sc);
+// a rounded post standing from yb, its top radius rt and its foot rb
+const post = (rt: number, rb: number, h: number, color: number, x: number, yb: number, z: number, sc?: V3, rot?: V3) =>
+  part(new THREE.CylinderGeometry(rt, rb, h, 14), color, x, yb + h / 2, z, sc, rot);
+// a flat ring lying round her, like a collar or the hem of the skirt
+const ring = (r: number, t: number, color: number, yb: number, deep = .85) =>
+  part(new THREE.TorusGeometry(r, t, 6, 22), color, 0, yb, 0, [1, deep, 1], [Math.PI / 2, 0, 0]);
+
 // her body with the dress in one colour: the skirt a shade darker. In a family each girl wears her own flag colour
 const shade = (c: number, k: number) => (Math.round(((c >> 16) & 255) * k) << 16) | (Math.round(((c >> 8) & 255) * k) << 8) | Math.round((c & 255) * k);
+// her head is round and big, the way children are drawn: its middle at HY, the hair a little larger around it
+const HY = .595, HR = .158, HEAD: V3 = [1.05, .97, 1];
+const hairPart = (r: number, y: number, z: number, phi0: number, phiLen: number, theta: number) =>
+  part(new THREE.SphereGeometry(r, 18, 10, phi0, phiLen, 0, theta), HAIR, 0, y, z, HEAD);
+const face = (s: number) => [
+  ball(.028, DARK, .06 * s, HY - .005, .14, [.8, 1.15, .45]),          // an eye
+  ball(.01, 0xffffff, .06 * s + .01, HY + .006, .152, [1, 1, .5], 6),   // the light in it
+  ball(.026, CHEEK, .09 * s, HY - .045, .118, [1, .6, .35], 8),         // a pink cheek
+];
 const bodyGeo = (dress: number, skirt: number) => M([
-  b(.3, .28, .2, dress, 0, .22, 0), b(.38, .12, .26, skirt, 0, .2, 0),
-  b(.28, .26, .26, SKIN, 0, .5, 0), b(.3, .08, .28, HAIR, 0, .74, 0), b(.3, .24, .06, HAIR, 0, .52, -.13),
-  b(.08, .2, .08, HAIR, .19, .46, -.02), b(.08, .2, .08, HAIR, -.19, .46, -.02), b(.08, .06, .06, 0xffc22e, .19, .66, -.02), b(.08, .06, .06, 0xffc22e, -.19, .66, -.02),
-  b(.04, .05, .02, DARK, .07, .6, .135), b(.04, .05, .02, DARK, -.07, .6, .135), b(.1, .02, .02, 0xc9584c, 0, .54, .135)]);
+  // head, neck and face
+  ball(HR, SKIN, 0, HY, 0, HEAD, 14), post(.045, .045, .05, SKIN, 0, .43, 0),
+  ...face(1), ...face(-1),
+  part(new THREE.TorusGeometry(.022, .006, 4, 10, Math.PI), MOUTH, 0, HY - .062, .14, [1, 1, .6], [0, 0, Math.PI]),
+  // hair: a cap with a fringe over the forehead, the back falling to her neck, and two bunches tied in yellow
+  hairPart(HR + .01, HY + .004, -.006, 0, Math.PI * 2, 1.1),
+  hairPart(HR + .012, HY + .004, -.004, .25, Math.PI - .5, 1.3),
+  hairPart(HR + .012, HY, -.012, Math.PI, Math.PI, 2.35),
+  ball(.058, HAIR, .175, .52, -.04, [.85, 1.35, .85]), ball(.058, HAIR, -.175, .52, -.04, [.85, 1.35, .85]),
+  ball(.032, TIE, .17, .6, -.035), ball(.032, TIE, -.17, .6, -.035),
+  // the dress: a white collar, puffed sleeves, and a skirt that flares out to a white hem
+  ring(.07, .02, WHITE, .45), post(.09, .11, .15, dress, 0, .31, 0, [1, 1, .8]),
+  ball(.056, dress, .12, .435, 0), ball(.056, dress, -.12, .435, 0),
+  post(.105, .18, .15, skirt, 0, .17, 0, [1, 1, .85]), ring(.178, .012, WHITE, .175)]);
 const body = new THREE.Mesh(bodyGeo(DRESS, DRESS2), baseMat);
 body.castShadow = true;
 // dress a girl (hers, or a copy for a friend) in a colour; null gives back the pink dress
@@ -42,9 +81,17 @@ export function dressGirl(g: THREE.Object3D, color: number | null) {
   (m.geometry as any).dressed = true;
 }
 export const dressHero = (color: number | null) => dressGirl(hero, color);
-const leg = (x: number) => limb([b(.1, .22, .1, SKIN, x, 0, 0), b(.12, .06, .16, SHOE, x, 0, .02)], .24);
-const arm = (x: number) => limb([b(.08, .24, .08, SKIN, x, .24, 0)], .48);
-const legL = leg(.08), legR = leg(-.08), armL = arm(.2), armR = arm(-.2);
+// a leg with a white sock and a round shoe; it swings from her hip
+const leg = (x: number) => limb([post(.04, .036, .2, SKIN, x, .04, 0), post(.043, .043, .045, WHITE, x, .04, 0),
+  ball(.052, SHOE, x, .032, .02, [1, .62, 1.4])], .24);
+// an arm hangs from the shoulder (s is the side), a little away from the skirt, and swings from there
+const ARM = .19, SH = .44;
+const arm = (s: number) => {
+  const a = .3 * s, dx = Math.sin(a), dy = -Math.cos(a), x0 = .12 * s;
+  return limb([post(.03, .03, ARM, SKIN, x0 + dx * ARM / 2, SH + dy * ARM / 2 - ARM / 2, 0, undefined, [0, 0, a]),
+    ball(.036, SKIN, x0 + dx * (ARM + .01), SH + dy * (ARM + .01), 0, undefined, 8)], SH);
+};
+const legL = leg(.065), legR = leg(-.065), armL = arm(1), armR = arm(-1);
 hero.add(body, legL, legR, armL, armR);
 hero.scale.setScalar(S);
 

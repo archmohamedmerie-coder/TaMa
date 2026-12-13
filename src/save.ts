@@ -17,9 +17,12 @@ export function snapshot() {
   return { voxels: list, floors };
 }
 let saveTimer: number | undefined;
+// nothing is saved until the saved garden has been read back: if the game fails while starting,
+// leaving the page must not write the still empty world over her garden
+let restored = false;
 export function saveNow() {
   clearTimeout(saveTimer);
-  if (saveLock.on) return;
+  if (saveLock.on || !restored) return;
   try {
     const s = snapshot();
     try { localStorage.setItem(SAVE_KEY, JSON.stringify({ v: 3, voxels: s.voxels, floors: s.floors, state })); } catch (e) { /* storage unavailable */ }
@@ -28,6 +31,7 @@ export function saveNow() {
 }
 export function save() { clearTimeout(saveTimer); if (!saveLock.on) saveTimer = window.setTimeout(saveNow, 400); }
 export function restore(): boolean {
+  restored = true;
   try {
     const d = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null');
     if (d && (d.v === 1 || d.v === 2 || d.v === 3) && Array.isArray(d.voxels)) {

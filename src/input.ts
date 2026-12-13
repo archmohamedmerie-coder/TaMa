@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { TYPES, isBlock } from './types';
 import { N, H, K, unK, inB, voxels, commit, cellsOf, offCell, sizeOf, type Placement, type Op, type Cell, swapOp, pieceKeys, anchorKey, turnStep, roomOp, roofOp, view, dirty, isLoose, isSizable, isStructure, isWall, wallBeside, demolishOp, SIZE_MIN, SIZE_MAX, type RoofShape } from './world';
-import { canvas, camera, ghost, setRoomPreview, resize, showSelection } from './render';
+import { canvas, camera, ghost, setRoomPreview, resize, showSelection, fitFog } from './render';
 import { pick, targetFor, planePoint, type Hit } from './pick';
 import { sfx } from './audio';
 import { say, undo, redo } from './ui';
@@ -288,6 +288,7 @@ export function placeCamera() {
   // zoomed right in, the view rises from the ground to the height of the girl and the furniture
   const s = Math.sin(cam.phi), ty = cam.target.y + Math.max(0, 1 - cam.dist / 14) * 1.2;
   camera.position.set(cam.target.x + cam.dist * s * Math.sin(cam.theta), ty + cam.dist * Math.cos(cam.phi), cam.target.z + cam.dist * s * Math.cos(cam.theta));
+  fitFog(cam.dist);
   camera.lookAt(cam.target.x, ty, cam.target.z);
 }
 function pan(dx: number, dy: number) {
